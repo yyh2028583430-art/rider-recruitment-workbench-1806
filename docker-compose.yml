@@ -1,0 +1,76 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: recruit
+      POSTGRES_PASSWORD: recruit_dev_pw
+      POSTGRES_DB: recruit1806
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U recruit -d recruit1806"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [recruit1806-net]
+
+  redis:
+    image: redis:7.2-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [recruit1806-net]
+
+  backend:
+    build: ./backend
+    command: sh -c "python -m app.seed.seed && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://recruit:recruit_dev_pw@db:5432/recruit1806
+      TEST_DATABASE_URL: postgresql+asyncpg://recruit:recruit_dev_pw@db:5432/recruit1806_test
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: dev_only_secret_replace_in_production_1806
+      JWT_EXPIRE_MINUTES: "480"
+      WEBHOOK_POLL_INTERVAL_SECONDS: "1"
+      WEBHOOK_RETRY_BASE_SECONDS: "2"
+      WEBHOOK_MAX_ATTEMPTS: "5"
+      WEBHOOK_TIMEOUT_SECONDS: "5"
+    ports:
+      - "8000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    networks: [recruit1806-net]
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [recruit1806-net]
+
+volumes:
+  pgdata:
+
+networks:
+  recruit1806-net:
+    driver: bridge
